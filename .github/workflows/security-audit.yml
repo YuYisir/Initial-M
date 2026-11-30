@@ -76,10 +76,11 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.x'
+          python-version: '3.13'
 
       - name: Install Semgrep
-        run: python -m pip install --upgrade semgrep
+        # 固定版本：避免 --upgrade 把引擎升级到会触发 semgrep-core SIGSEGV 的版本
+        run: python -m pip install semgrep==1.187.0
 
       - name: Run Semgrep
         run: |
