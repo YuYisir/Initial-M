@@ -1,7 +1,7 @@
 <?php
 if (!defined('__TYPECHO_ROOT_DIR__')) exit;
 error_reporting(0);
-define('INITIAL_VERSION_NUMBER', '3.5.0');
+define('INITIAL_VERSION_NUMBER', '3.6.0');
 if (Helper::options()->GravatarUrl) define('__TYPECHO_GRAVATAR_PREFIX__', Helper::options()->GravatarUrl);
 
 /**
@@ -20,9 +20,158 @@ function recentlyUpdatedBadge($widget) {
     return '';
 }
 
+/**
+ * 清理旧的设置备份，只保留最近若干个
+ */
+if (!function_exists('cleanOldBackups')) {
+	function cleanOldBackups($db, $name, $keepCount = 2) {
+		$backups = $db->fetchAll(
+			$db->select()->from('table.options')
+			->where('name LIKE ?', 'theme:'.$name.'bf_%')
+			->order('name', Typecho_Db::SORT_DESC)
+		);
+
+		if (count($backups) > $keepCount) {
+			$backupsToDelete = array_slice($backups, $keepCount);
+			foreach ($backupsToDelete as $backup) {
+				$db->query($db->delete('table.options')->where('name = ?', $backup['name']));
+			}
+		}
+	}
+}
+
+/**
+ * 获取 GitHub 最新 Release
+ */
+if (!function_exists('initialFetchLatestRelease')) {
+	function initialFetchLatestRelease() {
+		$url = 'https://api.github.com/repos/YuYisir/Initial-M/releases/latest';
+		$headers = array('User-Agent: Initial-M-Theme', 'Accept: application/vnd.github+json');
+		$raw = false;
+
+		if (function_exists('curl_init')) {
+			$ch = curl_init($url);
+			curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+			curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 4);
+			curl_setopt($ch, CURLOPT_TIMEOUT, 8);
+			curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+			curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+			$raw = curl_exec($ch);
+			curl_close($ch);
+		} else {
+			$context = stream_context_create(array('http' => array(
+				'timeout' => 8,
+				'header'  => implode("\r\n", $headers)
+			)));
+			$raw = @file_get_contents($url, false, $context);
+		}
+
+		if ($raw) {
+			$data = json_decode($raw, true);
+			if (is_array($data) && !empty($data['tag_name'])) {
+				return array(
+					'tag'       => (string) $data['tag_name'],
+					'url'       => isset($data['html_url']) ? (string) $data['html_url'] : '',
+					'published' => isset($data['published_at']) ? (string) $data['published_at'] : '',
+					'body'      => isset($data['body']) ? (string) $data['body'] : '',
+					'checked'   => time()
+				);
+			}
+		}
+
+		// 兜底：GitHub 不可达时，经 jsDelivr 读取仓库中的版本常量（只含版本号）
+		$fallbackUrl = 'https://cdn.jsdelivr.net/gh/YuYisir/Initial-M@master/functions.php';
+		$fallbackContext = stream_context_create(array('http' => array(
+			'timeout' => 5,
+			'header'  => "User-Agent: Initial-M-Theme\r\n"
+		)));
+		$source = @file_get_contents($fallbackUrl, false, $fallbackContext);
+		if ($source && preg_match("/INITIAL_VERSION_NUMBER'\\s*,\\s*'([0-9.]+)'/", $source, $match)) {
+			return array(
+				'tag'       => 'v' . $match[1],
+				'url'       => 'https://github.com/YuYisir/Initial-M/releases',
+				'published' => '',
+				'body'      => '',
+				'checked'   => time()
+			);
+		}
+
+		return null;
+	}
+}
+
+/**
+ * 读取/写入更新检查缓存（传 $data 为写入）
+ */
+if (!function_exists('initialUpdateCache')) {
+	function initialUpdateCache($db, $theme, $data = null) {
+		$key = 'theme:' . $theme . '_update';
+		if ($data === null) {
+			$row = $db->fetchRow($db->select()->from('table.options')->where('name = ?', $key));
+			if (!$row || empty($row['value'])) {
+				return null;
+			}
+			$cache = json_decode($row['value'], true);
+			return is_array($cache) ? $cache : null;
+		}
+		$db->query($db->delete('table.options')->where('name = ?', $key));
+		$db->query($db->insert('table.options')->rows(array(
+			'name'  => $key,
+			'user'  => '0',
+			'value' => json_encode($data)
+		)));
+		return $data;
+	}
+}
+
+/**
+ * 输出后台配置的自定义导航项
+ */
+if (!function_exists('initialCustomNavItems')) {
+	function initialCustomNavItems() {
+		$raw = trim((string) Helper::options()->NavCustom);
+		if ($raw === '') {
+			return;
+		}
+		$lines = preg_split('/\r\n|\r|\n/', $raw);
+		foreach ($lines as $line) {
+			$line = trim($line);
+			if ($line === '') {
+				continue;
+			}
+			$parts = array_map('trim', explode('|', $line));
+			$title = $parts[0];
+			$url = isset($parts[1]) ? $parts[1] : '';
+			if ($title === '' || !preg_match('~^(?:https?://|/|#|mailto:)~i', $url)) {
+				continue;
+			}
+			$target = (isset($parts[2]) && strtolower($parts[2]) === 'blank') ? ' target="_blank" rel="noopener"' : '';
+			echo '<li><a href="' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . '"' . $target . '>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</a></li>';
+		}
+	}
+}
+
 function themeConfig($form) {
+	// 后台设置页左侧导航（仅在后台外观设置页加载）
+	if (defined('__TYPECHO_ADMIN__')) {
+		$adminSettingsCSS = @file_get_contents(__DIR__ . '/assets/css/admin-settings.css');
+		$adminSettingsJS = @file_get_contents(__DIR__ . '/assets/js/admin-settings.js');
+		if ($adminSettingsCSS && $adminSettingsJS) {
+			echo '<style id="initial-settings-style">' . $adminSettingsCSS . '</style>';
+			echo '<script id="initial-settings-script">' . $adminSettingsJS . '</script>';
+		}
+	}
+
+	// ===== 基础信息 =====
+
 	$logoUrl = new Typecho_Widget_Helper_Form_Element_Text('logoUrl', NULL, NULL, _t('站点标题 LOGO 地址'), _t('在这里填入一个图片 URL 地址, 以显示网站标题 LOGO'));
 	$form->addInput($logoUrl);
+
+	$logoSize = new Typecho_Widget_Helper_Form_Element_Text('logoSize', NULL, NULL, _t('LOGO 显示高度（px）'), _t('留空则使用主题默认（最大 30px）。当 LOGO 图片偏小时可在此调大，宽度按原图比例自动缩放；最大 50，建议 20～40，设置过大可能贴近头部边缘。仅在上方填写了 LOGO 地址时生效。'));
+	$logoSize->input->setAttribute('type', 'number');
+	$logoSize->input->setAttribute('min', '8');
+	$logoSize->input->setAttribute('max', '50');
+	$form->addInput($logoSize);
 
 	$customTitle = new Typecho_Widget_Helper_Form_Element_Text('customTitle', NULL, NULL, _t('自定义站点标题'), _t('仅用于替换页面头部位置的“标题”显示，和Typecho后台设置的站点名称不冲突，留空则显示默认站点名称'));
 	$form->addInput($customTitle);
@@ -34,6 +183,14 @@ function themeConfig($form) {
 	'title', _t('站点标题显示内容'), _t('默认仅显示文字标题，若要显示LOGO，请在上方添加 LOGO 地址'));
 	$form->addInput($titleForm);
 
+	$subTitle = new Typecho_Widget_Helper_Form_Element_Text('subTitle', NULL, NULL, _t('自定义站点副标题'), _t('浏览器副标题，仅在当前页面为首页时显示，显示格式为：<b>标题 - 副标题</b>，留空则不显示副标题'));
+	$form->addInput($subTitle);
+
+	$favicon = new Typecho_Widget_Helper_Form_Element_Text('favicon', NULL, NULL, _t('Favicon 地址'), _t('在这里填入一个图片 URL 地址, 以添加一个Favicon，留空则不单独设置Favicon'));
+	$form->addInput($favicon);
+
+	// ===== 外观与布局 =====
+
 	$ThemeMode = new Typecho_Widget_Helper_Form_Element_Radio('ThemeMode',
 	array('auto' => _t('跟随系统'),
 	'light' => _t('浅色'),
@@ -41,32 +198,29 @@ function themeConfig($form) {
 	'auto', _t('默认配色模式'), _t('访客可在前台切换配色，手动选择会保存在当前浏览器中'));
 	$form->addInput($ThemeMode);
 
-	$subTitle = new Typecho_Widget_Helper_Form_Element_Text('subTitle', NULL, NULL, _t('自定义站点副标题'), _t('浏览器副标题，仅在当前页面为首页时显示，显示格式为：<b>标题 - 副标题</b>，留空则不显示副标题'));
-	$form->addInput($subTitle);
-
-	$favicon = new Typecho_Widget_Helper_Form_Element_Text('favicon', NULL, NULL, _t('Favicon 地址'), _t('在这里填入一个图片 URL 地址, 以添加一个Favicon，留空则不单独设置Favicon'));
-	$form->addInput($favicon);
-
-	$defaultCover = new Typecho_Widget_Helper_Form_Element_Text('defaultCover', NULL, NULL, _t('SEO-文章封面图片'), _t('【网站不显示】用于没有自定义封面的页面，通过 og:image 标签提供给搜索引擎和社交平台，建议尺寸1200x630px。不填则使用内置默认封面。'));
-	$form->addInput($defaultCover);
-
-	$homeCover = new Typecho_Widget_Helper_Form_Element_Text('homeCover', NULL, NULL, _t('SEO-首页封面图片'), _t('【网站不显示】专门用于首页，通过 og:image 标签提供给搜索引擎和社交平台，建议使用品牌形象图片。不填则使用内置默认封面图片。'));
-	$form->addInput($homeCover);
-
-	$autoFetchCover = new Typecho_Widget_Helper_Form_Element_Radio('autoFetchCover', 
+	$OneCOL = new Typecho_Widget_Helper_Form_Element_Radio('OneCOL', 
 	array(1 => _t('启用'),
 	0 => _t('关闭')),
-	1, _t('SEO-自动抓取文章封面图'), _t('【网站不显示】自动抓取文章正文中的第一张图片作为封面图，通过 og:image 标签提供给搜索引擎和社交平台。'));
-	$form->addInput($autoFetchCover);
+	0, _t('单栏模式'), _t('关闭侧边栏，仅显示主栏内容。'));
+	$form->addInput($OneCOL);
+
+	$HeadFixed = new Typecho_Widget_Helper_Form_Element_Radio('HeadFixed', 
+	array(1 => _t('启用'),
+	0 => _t('关闭')),
+	0, _t('固定头部'), _t('默认关闭，开启后页面滚动时头部固定在顶部'));
+	$form->addInput($HeadFixed);
+
+	$SidebarFixed = new Typecho_Widget_Helper_Form_Element_Radio('SidebarFixed', 
+	array(1 => _t('启用'),
+	0 => _t('关闭')),
+	0, _t('固定侧边栏'), _t('默认关闭，开启后页面滚动时侧边栏固定在可视区域'));
+	$form->addInput($SidebarFixed);
 
 	$CustomCSS = new Typecho_Widget_Helper_Form_Element_Textarea('CustomCSS', NULL, NULL, _t('自定义样式'), _t('在这里填入你的自定义样式（直接填入css，无需&lt;style&gt;标签）'));
+	$CustomCSS->input->setAttribute('class', 'w-100');
 	$form->addInput($CustomCSS);
 
-	$cjcdnAddress = new Typecho_Widget_Helper_Form_Element_Text('cjcdnAddress', NULL, NULL, _t('主题静态文件（css和js）的链接地址替换'), _t('请输入你的CDN云存储地址，例如：<b class="notice">//cdn.jsdelivr.net/gh/jielive/initial/</b><br><b>被替换的原地址为主题文件位置，即：http://www.example.com/usr/themes/initial-M/</b>'));
-	$form->addInput($cjcdnAddress);
-
-	$AttUrlReplace = new Typecho_Widget_Helper_Form_Element_Textarea('AttUrlReplace', NULL, NULL, _t('文章内的链接地址替换（建议用在图片等静态资源的链接上）'), _t('按照格式输入你的CDN链接以替换原链接，格式：<br><b class="notice">原地址=替换地址</b><br>原地址与新地址之间用等号“=”分隔，例如：<br><b>http://www.example.com/usr/uploads/=http://cdn.example.com/usr/uploads/</b><br>可设置多个规则，换行即可，一行一个'));
-	$form->addInput($AttUrlReplace);
+	// ===== 导航与页脚 =====
 
 	$Navset = new Typecho_Widget_Helper_Form_Element_Checkbox('Navset', 
 	array('ShowCategory' => _t('显示分类'),
@@ -82,6 +236,16 @@ function themeConfig($form) {
 	$PageText = new Typecho_Widget_Helper_Form_Element_Text('PageText', NULL, NULL, _t('导航栏-页面 下拉菜单显示名称（使用“导航栏显示-合并页面”时生效）'), _t('在这里输入导航栏<b>页面</b>下拉菜单的显示名称,留空则默认显示为“其他”'));
 	$form->addInput($PageText);
 
+	$NavCustom = new Typecho_Widget_Helper_Form_Element_Textarea('NavCustom', NULL, NULL, _t('自定义导航按钮'), _t('每行一个，格式：<b>名称|链接</b>，第三段填 blank 表示新窗口打开。例如：<br>友链|https://example.com<br>GitHub|https://github.com/YuYisir|blank<br>仅支持 http、https、站内路径、# 锚点和 mailto 链接。'));
+	$NavCustom->input->setAttribute('class', 'w-100');
+	$form->addInput($NavCustom);
+
+	$NavCustomPosition = new Typecho_Widget_Helper_Form_Element_Radio('NavCustomPosition',
+	array('before' => _t('首页之后（分类/页面前）'),
+	'after' => _t('导航末尾（页面之后）')),
+	'before', _t('自定义导航位置'), _t('仅在上方填写了自定义导航时生效'));
+	$form->addInput($NavCustomPosition);
+
 	$Breadcrumbs = new Typecho_Widget_Helper_Form_Element_Checkbox('Breadcrumbs', 
 	array('Postshow' => _t('文章内显示'),
 	'Text' => _t('↪文章标题替换为“正文”'),
@@ -89,98 +253,35 @@ function themeConfig($form) {
 	array('Postshow', 'Text', 'Pageshow'), _t('面包屑导航显示'), _t('默认在文章与页面内显示，并将文章标题替换为“正文”'));
 	$form->addInput($Breadcrumbs->multiMode());
 
-	$WeChat = new Typecho_Widget_Helper_Form_Element_Text('WeChat', NULL, NULL, _t('微信打赏二维码（建议图片尺寸不低于240*240）'), _t('在这里填入一个图片 URL 地址, 以添加一个微信打赏二维码，留空则不设置微信打赏'));
-	$form->addInput($WeChat);
-
-	$Alipay = new Typecho_Widget_Helper_Form_Element_Text('Alipay', NULL, NULL, _t('支付宝打赏二维码（建议图片尺寸不低于240*240）'), _t('在这里填入一个图片 URL 地址, 以添加一个支付宝打赏二维码，留空则不设置支付宝打赏'));
-	$form->addInput($Alipay);
-
-	$ExpireNotice = new Typecho_Widget_Helper_Form_Element_Radio('ExpireNotice', 
+	$InsideLinksIcon = new Typecho_Widget_Helper_Form_Element_Radio('InsideLinksIcon', 
 	array(1 => _t('启用'),
 	0 => _t('关闭')),
-	0, _t('文章过期提醒'), _t('默认关闭，启用后将在文章内容上方显示过期提醒'));
-	$form->addInput($ExpireNotice);
+	0, _t('显示链接图标（内页）'), _t('默认关闭，启用后内页（链接模板）链接将显示链接图标'));
+	$form->addInput($InsideLinksIcon);
 
-	$ExpireNoticeDays = new Typecho_Widget_Helper_Form_Element_Text('ExpireNoticeDays', NULL, '180', _t('文章过期提醒天数'), _t('设置文章过期提醒的天数，默认为180天，仅在启用文章过期提醒时生效'));
-	$form->addInput($ExpireNoticeDays);
+	$IndexLinksSort = new Typecho_Widget_Helper_Form_Element_Text('IndexLinksSort', NULL, NULL, _t('首页显示的链接分类（支持多分类，请用英文逗号“,”分隔）'), _t('若只需显示某分类下的链接，请输入链接分类名（建议使用字母形式的分类名），留空则默认显示全部链接'));
+	$form->addInput($IndexLinksSort);
 
-	$RecentlyUpdatedBadge = new Typecho_Widget_Helper_Form_Element_Radio('RecentlyUpdatedBadge',
-	array(1 => _t('启用'),
-	0 => _t('关闭')),
-	0, _t('近期更新Badge'), _t('默认关闭，启用后在文章标题右侧显示「近期更新」标识（最后修改时间≤设定天数的文章）'));
-	$form->addInput($RecentlyUpdatedBadge);
+	$InsideLinksSort = new Typecho_Widget_Helper_Form_Element_Text('InsideLinksSort', NULL, NULL, _t('内页（链接模板）显示的链接分类（支持多分类，请用英文逗号“,”分隔）'), _t('若只需显示某分类下的链接，请输入链接分类名（建议使用字母形式的分类名），留空则默认显示全部链接'));
+	$form->addInput($InsideLinksSort);
 
-	$RecentlyUpdatedDays = new Typecho_Widget_Helper_Form_Element_Text('RecentlyUpdatedDays', NULL, '15', _t('近期更新判断天数'), _t('设置文章最后修改时间多少天内显示「近期更新」标识，默认为15天，仅在启用近期更新Badge时生效'));
-	$form->addInput($RecentlyUpdatedDays);
+	$ShowLinks = new Typecho_Widget_Helper_Form_Element_Checkbox('ShowLinks', array('footer' => _t('页脚'), 'sidebar' => _t('侧边栏')), array('footer'), _t('首页显示链接'));
+	$form->addInput($ShowLinks->multiMode());
 
-	$LicenseInfo = new Typecho_Widget_Helper_Form_Element_Text('LicenseInfo', NULL, NULL, _t('文章许可信息'), _t('填入后将在文章底部显示你填入的许可信息（支持HTML标签，输入数字"0"可关闭显示），留空则默认使用 (CC BY-SA 4.0)国际许可协议。'));
-	$form->addInput($LicenseInfo);
+	$ShowWhisper = new Typecho_Widget_Helper_Form_Element_Checkbox('ShowWhisper', array('index' => _t('首页'), 'sidebar' => _t('侧边栏')), array('sidebar'), _t('显示最新的"轻语"'));
+	$form->addInput($ShowWhisper->multiMode());
 
-	$HeadFixed = new Typecho_Widget_Helper_Form_Element_Radio('HeadFixed', 
-	array(1 => _t('启用'),
-	0 => _t('关闭')),
-	0, _t('浮动显示头部'), _t('默认关闭'));
-	$form->addInput($HeadFixed);
+	$ICPbeian = new Typecho_Widget_Helper_Form_Element_Text('ICPbeian', NULL, NULL, _t('ICP备案号'), _t('在这里输入ICP备案号,留空则不显示'));
+	$form->addInput($ICPbeian);
 
-	$SidebarFixed = new Typecho_Widget_Helper_Form_Element_Radio('SidebarFixed', 
-	array(1 => _t('启用'),
-	0 => _t('关闭')),
-	0, _t('动态显示侧边栏'), _t('默认关闭'));
-	$form->addInput($SidebarFixed);
+	$Gonganbeian = new Typecho_Widget_Helper_Form_Element_Text('Gonganbeian', NULL, NULL, _t('公安备案号'), _t('在这里输入公安备案号,留空则不显示'));
+	$form->addInput($Gonganbeian);
 
-	$cjCDN = new Typecho_Widget_Helper_Form_Element_Radio('cjCDN', 
-	array('jd' => _t('jsDelivr'),
-	'sc' => _t('Staticfile'),
-	'cf' => _t('CDNJS')),
-	'cf', _t('公共静态资源来源'), _t('默认CDNJS，若JS文件异常，可尝试切换来源'));
-	$form->addInput($cjCDN);
+	$CustomContent = new Typecho_Widget_Helper_Form_Element_Textarea('CustomContent', NULL, NULL, _t('底部自定义内容'), _t('位于底部，footer之后body之前，适合放置一些JS内容，如网站统计代码等（若开启全站Pjax，目前支持Google和百度统计的回调，其余统计代码可能会不准确）'));
+	$CustomContent->input->setAttribute('class', 'w-100');
+	$form->addInput($CustomContent);
 
-	$GravatarUrl = new Typecho_Widget_Helper_Form_Element_Radio('GravatarUrl', 
-	array(false => _t('官方源'),
-	'https://cravatar.com/avatar/' => _t('国内源'),
-	'https://weavatar.com/avatar/' => _t('weavatar源'),
-	'https://gravatar.loli.net/avatar/' => _t('loli源'),
-	'https://cdn.sep.cc/avatar/' => _t('sep源'),
-	'https://dn-qiniu-avatar.qbox.me/avatar/' => _t('七牛源')),
-	'https://cravatar.com/avatar/', _t('Gravatar头像源'), _t('默认国内源，若头像显示异常，可尝试切换来源'));
-	$form->addInput($GravatarUrl);
-
-	$compressHtml = new Typecho_Widget_Helper_Form_Element_Radio('compressHtml', 
-	array(1 => _t('启用'),
-	0 => _t('关闭')),
-	0, _t('HTML压缩'), _t('默认关闭，启用则会对HTML代码进行压缩，可能与部分插件存在兼容问题，请酌情选择开启或者关闭'));
-	$form->addInput($compressHtml);
-
-	$PjaxOption = new Typecho_Widget_Helper_Form_Element_Radio('PjaxOption', 
-	array(1 => _t('启用'),
-	0 => _t('关闭')),
-	0, _t('全站Pjax'), _t('默认关闭，启用则会强制关闭“反垃圾保护”，强制“将较新的的评论显示在前面”'));
-	$form->addInput($PjaxOption);
-
-	$AjaxLoad = new Typecho_Widget_Helper_Form_Element_Radio('AjaxLoad', 
-	array('auto' => _t('自动'),
-	'click' => _t('点击'),
-	0 => _t('关闭')),
-	0, _t('Ajax翻页'), _t('默认关闭，启用则会使用Ajax加载下一页的文章'));
-	$form->addInput($AjaxLoad);
-
-	$Highlight = new Typecho_Widget_Helper_Form_Element_Radio('Highlight', 
-	array(1 => _t('启用'),
-	0 => _t('关闭')),
-	0, _t('代码高亮'), _t('默认关闭，启用后渲染代码高亮，并显示语言和复制按钮'));
-	$form->addInput($Highlight);
-
-	$CodeBlockStyle = new Typecho_Widget_Helper_Form_Element_Radio('CodeBlockStyle',
-	array(1 => _t('增强'),
-	0 => _t('经典')),
-	1, _t('代码块样式'), _t('默认使用增强样式，可切换为经典样式'));
-	$form->addInput($CodeBlockStyle);
-
-	$LazyLoad = new Typecho_Widget_Helper_Form_Element_Radio('LazyLoad', 
-	array(1 => _t('启用'),
-	0 => _t('关闭')),
-	0, _t('图片懒加载'), _t('默认关闭，启用则会延迟加载图片，提升页面加载速度'));
-	$form->addInput($LazyLoad);
+	// ===== 文章与阅读 =====
 
 	$catalog = new Typecho_Widget_Helper_Form_Element_Radio('catalog', 
 	array('post' => _t('使用文章内设定'),
@@ -200,45 +301,43 @@ function themeConfig($form) {
 	4 => _t('4 篇'),
 	6 => _t('6 篇'),
 	8 => _t('8 篇')),
-	4, _t('推荐文章数量'), _t('优先推荐相同标签和分类的文章，不足时使用最新文章补齐'));
+	4, _t('推荐文章数量'), _t('需先开启上方「推荐文章」。优先推荐相同标签和分类的文章，不足时使用最新文章补齐'));
 	$form->addInput($RelatedPostsNumber);
 
-	$scrollTop = new Typecho_Widget_Helper_Form_Element_Radio('scrollTop', 
+	$LicenseInfo = new Typecho_Widget_Helper_Form_Element_Text('LicenseInfo', NULL, NULL, _t('文章许可信息'), _t('填入后将在文章底部显示你填入的许可信息（支持HTML标签，输入数字"0"可关闭显示），留空则默认使用 (CC BY-SA 4.0)国际许可协议。'));
+	$form->addInput($LicenseInfo);
+
+	$ExpireNotice = new Typecho_Widget_Helper_Form_Element_Radio('ExpireNotice', 
 	array(1 => _t('启用'),
 	0 => _t('关闭')),
-	0, _t('返回顶部'), _t('默认关闭，启用将在右下角显示“返回顶部”按钮'));
-	$form->addInput($scrollTop);
+	0, _t('文章过期提醒'), _t('默认关闭，启用后将在文章内容上方显示过期提醒'));
+	$form->addInput($ExpireNotice);
 
-	$MusicSet = new Typecho_Widget_Helper_Form_Element_Radio('MusicSet', 
-	array('order' => _t('顺序播放'),
-	'shuffle' => _t('随机播放'),
-	0 => _t('关闭')),
-	0, _t('背景音乐'), _t('默认关闭，启用后请填写音乐地址,否则开启无效'));
-	$form->addInput($MusicSet);
+	$ExpireNoticeDays = new Typecho_Widget_Helper_Form_Element_Text('ExpireNoticeDays', NULL, '180', _t('文章过期提醒天数'), _t('需先开启上方「文章过期提醒」。设置文章过期提醒的天数，默认为180天'));
+	$form->addInput($ExpireNoticeDays);
 
-	$MusicUrl = new Typecho_Widget_Helper_Form_Element_Textarea('MusicUrl', NULL, NULL, _t('背景音乐地址（建议使用mp3格式）'), _t('请输入完整的音频文件路径，例如：<br>https://music.163.com/song/media/outer/url?id=<b class="notice">{MusicID}</b>.mp3<br>可设置多个音频，换行即可，一行一个，留空则关闭背景音乐'));
-	$form->addInput($MusicUrl);
-
-	$MusicVol = new Typecho_Widget_Helper_Form_Element_Text('MusicVol', NULL, NULL, _t('背景音乐播放音量（输入范围：0~1）'), _t('请输入一个0到1之间的小数（0为静音  0.5为50%音量  1为100%最大音量）输入错误内容或留空则使用默认音量100%'));
-	$form->addInput($MusicVol);
-
-	$InsideLinksIcon = new Typecho_Widget_Helper_Form_Element_Radio('InsideLinksIcon', 
+	$RecentlyUpdatedBadge = new Typecho_Widget_Helper_Form_Element_Radio('RecentlyUpdatedBadge',
 	array(1 => _t('启用'),
 	0 => _t('关闭')),
-	0, _t('显示链接图标（内页）'), _t('默认关闭，启用后内页（链接模板）链接将显示链接图标'));
-	$form->addInput($InsideLinksIcon);
+	0, _t('近期更新Badge'), _t('默认关闭，启用后在文章标题右侧显示「近期更新」标识（最后修改时间≤设定天数的文章）'));
+	$form->addInput($RecentlyUpdatedBadge);
 
-	$IndexLinksSort = new Typecho_Widget_Helper_Form_Element_Text('IndexLinksSort', NULL, NULL, _t('首页显示的链接分类（支持多分类，请用英文逗号“,”分隔）'), _t('若只需显示某分类下的链接，请输入链接分类名（建议使用字母形式的分类名），留空则默认显示全部链接'));
-	$form->addInput($IndexLinksSort);
+	$RecentlyUpdatedDays = new Typecho_Widget_Helper_Form_Element_Text('RecentlyUpdatedDays', NULL, '15', _t('近期更新判断天数'), _t('需先开启上方「近期更新Badge」。设置文章最后修改时间多少天内显示「近期更新」标识，默认为15天'));
+	$form->addInput($RecentlyUpdatedDays);
 
-	$InsideLinksSort = new Typecho_Widget_Helper_Form_Element_Text('InsideLinksSort', NULL, NULL, _t('内页（链接模板）显示的链接分类（支持多分类，请用英文逗号“,”分隔）'), _t('若只需显示某分类下的链接，请输入链接分类名（建议使用字母形式的分类名），留空则默认显示全部链接'));
-	$form->addInput($InsideLinksSort);
+	$defaultCover = new Typecho_Widget_Helper_Form_Element_Text('defaultCover', NULL, NULL, _t('SEO-文章封面图片'), _t('【网站不显示】用于没有自定义封面的页面，通过 og:image 标签提供给搜索引擎和社交平台，建议尺寸1200x630px。不填则使用内置默认封面。'));
+	$form->addInput($defaultCover);
 
-	$ShowLinks = new Typecho_Widget_Helper_Form_Element_Checkbox('ShowLinks', array('footer' => _t('页脚'), 'sidebar' => _t('侧边栏')), array('footer'), _t('首页显示链接'));
-	$form->addInput($ShowLinks->multiMode());
+	$homeCover = new Typecho_Widget_Helper_Form_Element_Text('homeCover', NULL, NULL, _t('SEO-首页封面图片'), _t('【网站不显示】专门用于首页，通过 og:image 标签提供给搜索引擎和社交平台，建议使用品牌形象图片。不填则使用内置默认封面图片。'));
+	$form->addInput($homeCover);
 
-	$ShowWhisper = new Typecho_Widget_Helper_Form_Element_Checkbox('ShowWhisper', array('index' => _t('首页'), 'sidebar' => _t('侧边栏')), array('sidebar'), _t('显示最新的"轻语"'));
-	$form->addInput($ShowWhisper->multiMode());
+	$autoFetchCover = new Typecho_Widget_Helper_Form_Element_Radio('autoFetchCover', 
+	array(1 => _t('启用'),
+	0 => _t('关闭')),
+	1, _t('SEO-自动抓取文章封面图'), _t('【网站不显示】自动抓取文章正文中的第一张图片作为封面图，通过 og:image 标签提供给搜索引擎和社交平台。'));
+	$form->addInput($autoFetchCover);
+
+	// ===== 侧边栏 =====
 
 	$sidebarBlock = new Typecho_Widget_Helper_Form_Element_Checkbox('sidebarBlock', 
 	array('ShowHotPosts' => _t('显示热门文章（根据评论数量排序）'),
@@ -291,20 +390,40 @@ function themeConfig($form) {
 	$SiteStatsCustomDate = new Typecho_Widget_Helper_Form_Element_Text('SiteStatsCustomDate', NULL, NULL, _t('自定义起始日期'), _t('格式：2024-01-01，仅在选择\"使用自定义日期\"时生效'));
 	$form->addInput($SiteStatsCustomDate);
 
-	$OneCOL = new Typecho_Widget_Helper_Form_Element_Radio('OneCOL', 
+	// ===== 交互与增强 =====
+
+	$PjaxOption = new Typecho_Widget_Helper_Form_Element_Radio('PjaxOption', 
 	array(1 => _t('启用'),
 	0 => _t('关闭')),
-	0, _t('单栏模式'), _t('关闭侧边栏，仅显示主栏内容。'));
-	$form->addInput($OneCOL);
+	0, _t('全站Pjax'), _t('默认关闭，启用则会强制关闭“反垃圾保护”，强制“将较新的的评论显示在前面”'));
+	$form->addInput($PjaxOption);
 
-	$ICPbeian = new Typecho_Widget_Helper_Form_Element_Text('ICPbeian', NULL, NULL, _t('ICP备案号'), _t('在这里输入ICP备案号,留空则不显示'));
-	$form->addInput($ICPbeian);
+	$AjaxLoad = new Typecho_Widget_Helper_Form_Element_Radio('AjaxLoad', 
+	array('auto' => _t('自动'),
+	'click' => _t('点击'),
+	0 => _t('关闭')),
+	0, _t('Ajax翻页'), _t('默认关闭，启用则会使用Ajax加载下一页的文章'));
+	$form->addInput($AjaxLoad);
 
-	$Gonganbeian = new Typecho_Widget_Helper_Form_Element_Text('Gonganbeian', NULL, NULL, _t('公安备案号'), _t('在这里输入公安备案号,留空则不显示'));
-	$form->addInput($Gonganbeian);
+	$scrollTop = new Typecho_Widget_Helper_Form_Element_Radio('scrollTop', 
+	array(1 => _t('启用'),
+	0 => _t('关闭')),
+	0, _t('返回顶部'), _t('默认关闭，启用将在右下角显示“返回顶部”按钮'));
+	$form->addInput($scrollTop);
 
-	$CustomContent = new Typecho_Widget_Helper_Form_Element_Textarea('CustomContent', NULL, NULL, _t('底部自定义内容'), _t('位于底部，footer之后body之前，适合放置一些JS内容，如网站统计代码等（若开启全站Pjax，目前支持Google和百度统计的回调，其余统计代码可能会不准确）'));
-	$form->addInput($CustomContent);
+	$MusicSet = new Typecho_Widget_Helper_Form_Element_Radio('MusicSet', 
+	array('order' => _t('顺序播放'),
+	'shuffle' => _t('随机播放'),
+	0 => _t('关闭')),
+	0, _t('背景音乐'), _t('默认关闭，启用后请填写音乐地址,否则开启无效'));
+	$form->addInput($MusicSet);
+
+	$MusicUrl = new Typecho_Widget_Helper_Form_Element_Textarea('MusicUrl', NULL, NULL, _t('背景音乐地址（建议使用mp3格式）'), _t('请输入完整的音频文件路径，例如：<br>https://music.163.com/song/media/outer/url?id=<b class="notice">{MusicID}</b>.mp3<br>可设置多个音频，换行即可，一行一个，留空则关闭背景音乐'));
+	$MusicUrl->input->setAttribute('class', 'w-100');
+	$form->addInput($MusicUrl);
+
+	$MusicVol = new Typecho_Widget_Helper_Form_Element_Text('MusicVol', NULL, NULL, _t('背景音乐播放音量（输入范围：0~1）'), _t('请输入一个0到1之间的小数（0为静音  0.5为50%音量  1为100%最大音量）输入错误内容或留空则使用默认音量100%'));
+	$form->addInput($MusicVol);
 
 	$Announcement = new Typecho_Widget_Helper_Form_Element_Radio('Announcement', 
 	array(1 => _t('启用'),
@@ -313,9 +432,69 @@ function themeConfig($form) {
 	$form->addInput($Announcement);
 
 	$AnnouncementContent = new Typecho_Widget_Helper_Form_Element_Textarea('AnnouncementContent', NULL, NULL, _t('公告栏内容'), _t('在这里输入公告栏内容，支持HTML标签，留空则不显示公告栏<br><b class="notice">CSS类名提示：</b><br>• 公告栏容器：<code>.announcement</code><br>• 内容容器：<code>.announcement .container</code><br><b class="notice">示例样式（可复制到「自定义样式」）：</b><br><code>.announcement { background: #fff3cd; color: #856404; padding: 10px 0; margin-bottom: 20px; border-bottom: 1px solid #ffeeba; } .announcement .container { text-align: center; }</code>'));
+	$AnnouncementContent->input->setAttribute('class', 'w-100');
 	$form->addInput($AnnouncementContent);
 
-	// Google广告设置开始
+	// ===== 打赏与评论 =====
+
+	$WeChat = new Typecho_Widget_Helper_Form_Element_Text('WeChat', NULL, NULL, _t('微信打赏二维码（建议图片尺寸不低于240*240）'), _t('在这里填入一个图片 URL 地址, 以添加一个微信打赏二维码，留空则不设置微信打赏'));
+	$form->addInput($WeChat);
+
+	$Alipay = new Typecho_Widget_Helper_Form_Element_Text('Alipay', NULL, NULL, _t('支付宝打赏二维码（建议图片尺寸不低于240*240）'), _t('在这里填入一个图片 URL 地址, 以添加一个支付宝打赏二维码，留空则不设置支付宝打赏'));
+	$form->addInput($Alipay);
+
+	// ===== 代码与资源 =====
+
+	$Highlight = new Typecho_Widget_Helper_Form_Element_Radio('Highlight', 
+	array(1 => _t('启用'),
+	0 => _t('关闭')),
+	0, _t('代码高亮'), _t('默认关闭，启用后渲染代码高亮，并显示语言和复制按钮'));
+	$form->addInput($Highlight);
+
+	$CodeBlockStyle = new Typecho_Widget_Helper_Form_Element_Radio('CodeBlockStyle',
+	array(1 => _t('增强'),
+	0 => _t('经典')),
+	1, _t('代码块样式'), _t('默认使用增强样式，可切换为经典样式'));
+	$form->addInput($CodeBlockStyle);
+
+	$LazyLoad = new Typecho_Widget_Helper_Form_Element_Radio('LazyLoad', 
+	array(1 => _t('启用'),
+	0 => _t('关闭')),
+	0, _t('图片懒加载'), _t('默认关闭，启用则会延迟加载图片，提升页面加载速度'));
+	$form->addInput($LazyLoad);
+
+	$cjCDN = new Typecho_Widget_Helper_Form_Element_Radio('cjCDN', 
+	array('jd' => _t('jsDelivr'),
+	'sc' => _t('Staticfile'),
+	'cf' => _t('CDNJS')),
+	'cf', _t('公共静态资源来源'), _t('默认CDNJS，若JS文件异常，可尝试切换来源'));
+	$form->addInput($cjCDN);
+
+	$cjcdnAddress = new Typecho_Widget_Helper_Form_Element_Text('cjcdnAddress', NULL, NULL, _t('主题静态文件（css和js）的链接地址替换'), _t('请输入你的CDN云存储地址，例如：<b class="notice">//cdn.jsdelivr.net/gh/jielive/initial/</b><br><b>被替换的原地址为主题文件位置，即：http://www.example.com/usr/themes/initial-M/</b>'));
+	$form->addInput($cjcdnAddress);
+
+	$AttUrlReplace = new Typecho_Widget_Helper_Form_Element_Textarea('AttUrlReplace', NULL, NULL, _t('文章内的链接地址替换（建议用在图片等静态资源的链接上）'), _t('按照格式输入你的CDN链接以替换原链接，格式：<br><b class="notice">原地址=替换地址</b><br>原地址与新地址之间用等号“=”分隔，例如：<br><b>http://www.example.com/usr/uploads/=http://cdn.example.com/usr/uploads/</b><br>可设置多个规则，换行即可，一行一个'));
+	$AttUrlReplace->input->setAttribute('class', 'w-100');
+	$form->addInput($AttUrlReplace);
+
+	$GravatarUrl = new Typecho_Widget_Helper_Form_Element_Radio('GravatarUrl', 
+	array(false => _t('官方源'),
+	'https://cravatar.com/avatar/' => _t('国内源'),
+	'https://weavatar.com/avatar/' => _t('weavatar源'),
+	'https://gravatar.loli.net/avatar/' => _t('loli源'),
+	'https://cdn.sep.cc/avatar/' => _t('sep源'),
+	'https://dn-qiniu-avatar.qbox.me/avatar/' => _t('七牛源')),
+	'https://cravatar.com/avatar/', _t('Gravatar头像源'), _t('默认国内源，若头像显示异常，可尝试切换来源'));
+	$form->addInput($GravatarUrl);
+
+	$compressHtml = new Typecho_Widget_Helper_Form_Element_Radio('compressHtml', 
+	array(1 => _t('启用'),
+	0 => _t('关闭')),
+	0, _t('HTML压缩'), _t('默认关闭，启用则会对HTML代码进行压缩，可能与部分插件存在兼容问题，请酌情选择开启或者关闭'));
+	$form->addInput($compressHtml);
+
+	// ===== 广告设置 =====
+
 	$GoogleAdClient = new Typecho_Widget_Helper_Form_Element_Text('GoogleAdClient', NULL, NULL, _t('Google Ad Client ID'), _t('在这里输入Google广告的Client ID，格式为：ca-pub-xxxxxxxxxxxxxxxx，留空则不显示广告'));
 	$form->addInput($GoogleAdClient);
 
@@ -338,7 +517,7 @@ function themeConfig($form) {
 	0 => _t('关闭')),
 	1, _t('Google reCAPTCHA链接替换'), _t('默认启用，启用则会将Google reCAPTCHA的链接从www.google.com替换为www.recaptcha.net，确保reCAPTCHA在某些地区可以正常访问'));
 	$form->addInput($GoogleRecaptchaReplace);
-	// Google广告设置结束
+
 	// 主题设置备份开始
 	$str1 = explode('/themes/', Helper::options()->themeUrl);
 	$str2 = explode('/', $str1[1]);
@@ -346,23 +525,7 @@ function themeConfig($form) {
 	$db = Typecho_Db::get();
 	$sjdq=$db->fetchRow($db->select()->from ('table.options')->where ('name = ?', 'theme:'.$name));
 	$ysj = $sjdq['value'];
-	
-	// 清理旧备份，只保留最近2个
-	function cleanOldBackups($db, $name, $keepCount = 2) {
-		$backups = $db->fetchAll(
-			$db->select()->from('table.options')
-			->where('name LIKE ?', 'theme:'.$name.'bf_%')
-			->order('name', Typecho_Db::SORT_DESC)
-		);
-		
-		if (count($backups) > $keepCount) {
-			$backupsToDelete = array_slice($backups, $keepCount);
-			foreach ($backupsToDelete as $backup) {
-				$db->query($db->delete('table.options')->where('name = ?', $backup['name']));
-			}
-		}
-	}
-	
+
 	if(isset($_POST['type']))
 	{ 
 	// CSRF 校验：验证 Typecho 安全 token。
@@ -423,6 +586,23 @@ function themeConfig($form) {
 		<script language="JavaScript">window.setTimeout("location='<?php Helper::options()->adminUrl('options-theme.php'); ?>'", 2500);</script>
 		<?php
 	}
+	if($_POST["type"]=="恢复默认设置"){
+		// 延迟到所有选项定义完成后再写入默认值
+		$GLOBALS['initialResetRequested'] = true;
+		echo '<div class="tongzhi col-mb-12 home">已恢复默认设置，请等待自动刷新，如果等不到请点击';
+		?>	    
+		<a href="<?php Helper::options()->adminUrl('options-theme.php'); ?>">这里</a></div>
+		<script language="JavaScript">window.setTimeout("location='<?php Helper::options()->adminUrl('options-theme.php'); ?>'", 2500);</script>
+		<?php
+	}
+	if($_POST["type"]=="检查更新"){
+		$release = initialFetchLatestRelease();
+		if ($release) {
+			initialUpdateCache($db, $name, $release);
+		} else {
+			echo '<div class="tongzhi col-mb-12 home">检查更新失败：无法访问 GitHub，请稍后重试，或直接前往 GitHub Releases 页面查看。</div>';
+		}
+	}
 	}
 		}
 
@@ -434,20 +614,21 @@ function themeConfig($form) {
 	);
 	
 	echo '<style>
-	.btn { padding: 5px 10px; border: 1px solid #ddd; border-radius: 3px; cursor: pointer; font-size: 14px; }
-	.btn-primary { background-color: #4CAF50; color: white; border-color: #4CAF50; }
-	.btn-warning { background-color: #ff9800; color: white; border-color: #ff9800; }
-	.btn-danger { background-color: #f44336; color: white; border-color: #f44336; }
-	.btn:hover { opacity: 0.8; }
+	.initial-backup-btn { padding: 5px 10px; border: 1px solid #ddd; border-radius: 3px; cursor: pointer; font-size: 14px; }
+	.initial-backup-btn-primary { background-color: #4CAF50; color: white; border-color: #4CAF50; }
+	.initial-backup-btn-warning { background-color: #ff9800; color: white; border-color: #ff9800; }
+	.initial-backup-btn-danger { background-color: #f44336; color: white; border-color: #f44336; }
+	.initial-backup-btn:hover { opacity: 0.8; }
 	</style>
 	<form class="protected home col-mb-12" action="?'.$name.'bf" method="post">
 		<input type="hidden" name="_" value="' . Typecho_Widget::widget('Widget_Security')->getToken('theme-backup') . '" />
 	<div>
 	<h3>主题设置备份管理</h3>
 	<div style="margin-bottom: 15px;">
-		<input type="submit" name="type" class="btn btn-s btn-primary" value="备份模板设置数据" onclick="return confirm(\'确定要备份当前设置吗？\')" />&nbsp;&nbsp;
-		<input type="submit" name="type" class="btn btn-s btn-warning" value="还原模板设置数据" onclick="return confirm(\'确定要恢复备份设置吗？这将覆盖当前的设置。\')" />&nbsp;&nbsp;
-		<input type="submit" name="type" class="btn btn-s btn-danger" value="删除备份数据" onclick="return confirm(\'确定要删除所有备份数据吗？此操作不可恢复。\')" />
+		<input type="submit" name="type" class="initial-backup-btn initial-backup-btn-primary" value="备份模板设置数据" onclick="return confirm(\'确定要备份当前设置吗？\')" />&nbsp;&nbsp;
+		<input type="submit" name="type" class="initial-backup-btn initial-backup-btn-warning" value="还原模板设置数据" onclick="return confirm(\'确定要恢复备份设置吗？这将覆盖当前的设置。\')" />&nbsp;&nbsp;
+		<input type="submit" name="type" class="initial-backup-btn initial-backup-btn-danger" value="删除备份数据" onclick="return confirm(\'确定要删除所有备份数据吗？此操作不可恢复。\')" />&nbsp;&nbsp;
+		<input type="submit" name="type" class="initial-backup-btn initial-backup-btn-danger" value="恢复默认设置" onclick="return confirm(\'确定要把所有主题设置恢复为默认值吗？\') && confirm(\'此操作会清空当前全部设置，已有备份不受影响，确定继续？\')" />
 	</div>
 	';
 	
@@ -473,6 +654,59 @@ function themeConfig($form) {
 	
 	echo '</div>
 	</form>';
+
+	// 版本更新检查
+	$currentVersion = defined('INITIAL_VERSION_NUMBER') ? INITIAL_VERSION_NUMBER : '';
+	$updateCache = initialUpdateCache($db, $name);
+	$latestVersion = ($updateCache && !empty($updateCache['tag'])) ? ltrim($updateCache['tag'], 'vV') : '';
+	$hasUpdate = ($latestVersion && $currentVersion) ? version_compare($latestVersion, $currentVersion, '>') : false;
+	$checkedAt = ($updateCache && !empty($updateCache['checked'])) ? date('Y-m-d H:i', (int) $updateCache['checked']) : '';
+	$publishedAt = ($updateCache && !empty($updateCache['published'])) ? date('Y-m-d', strtotime($updateCache['published'])) : '';
+	$releaseNotes = ($updateCache && !empty($updateCache['body'])) ? $updateCache['body'] : '';
+	$releaseNotes = function_exists('mb_substr')
+		? mb_substr($releaseNotes, 0, 1200, 'UTF-8')
+		: substr($releaseNotes, 0, 1200);
+
+	echo '<div style="margin-top: 20px; padding: 16px; background: #fff; border: 1px solid #e5e7eb; border-radius: 8px;">';
+	echo '<h4 style="margin: 0 0 10px;">版本更新</h4>';
+	echo '<p style="margin: 0 0 10px;">当前版本：<strong>v' . htmlspecialchars($currentVersion, ENT_QUOTES, 'UTF-8') . '</strong></p>';
+	if ($updateCache) {
+		echo '<p style="margin: 0 0 10px;">最新版本：<strong>v' . htmlspecialchars($latestVersion, ENT_QUOTES, 'UTF-8') . '</strong>' . ($publishedAt ? '（发布于 ' . $publishedAt . '）' : '') . '</p>';
+		if ($hasUpdate) {
+			echo '<p style="margin: 0 0 10px; color: #2f855a; font-weight: 600;">发现新版本，请前往 GitHub 下载更新包。</p>';
+		} else {
+			echo '<p style="margin: 0 0 10px; color: #555;">当前已是最新版本。</p>';
+		}
+		if ($releaseNotes !== '') {
+			echo '<details style="margin: 0 0 10px;"><summary style="cursor: pointer;">更新说明</summary><div style="margin-top: 8px; padding: 10px; background: #f7f8fa; border-radius: 6px; white-space: pre-wrap; font-size: 13px; max-height: 220px; overflow: auto;">' . htmlspecialchars($releaseNotes, ENT_QUOTES, 'UTF-8') . '</div></details>';
+		}
+		if ($checkedAt !== '') {
+			echo '<p style="margin: 0 0 10px; color: #999; font-size: 12px;">上次检查：' . $checkedAt . '</p>';
+		}
+	} else {
+		echo '<p style="margin: 0 0 10px; color: #999;">尚未检查更新。</p>';
+	}
+	echo '<form class="initial-update-form" action="?' . htmlspecialchars($name, ENT_QUOTES, 'UTF-8') . 'bf" method="post" style="margin: 0;">';
+	echo '<input type="hidden" name="_" value="' . Typecho_Widget::widget('Widget_Security')->getToken('theme-backup') . '" />';
+	echo '<input type="submit" name="type" class="initial-backup-btn initial-backup-btn-primary" value="检查更新" />';
+	if ($updateCache && !empty($updateCache['url'])) {
+		echo '&nbsp;&nbsp;<a class="initial-backup-btn" style="text-decoration: none; display: inline-block;" href="' . htmlspecialchars($updateCache['url'], ENT_QUOTES, 'UTF-8') . '" target="_blank" rel="noopener">查看 GitHub Release</a>';
+	}
+	echo '</form>';
+	echo '</div>';
+
+	// 恢复默认设置：把所有选项的默认值写入配置，保证前台与设置页立即一致
+	if (!empty($GLOBALS['initialResetRequested'])) {
+		$defaults = method_exists($form, 'getValues') ? $form->getValues() : array();
+		$configJson = json_encode($defaults);
+		$existing = $db->fetchRow($db->select()->from('table.options')->where('name = ?', 'theme:'.$name));
+		if ($existing) {
+			$db->query($db->update('table.options')->rows(array('value' => $configJson))->where('name = ?', 'theme:'.$name));
+		} else {
+			$db->query($db->insert('table.options')->rows(array('name' => 'theme:'.$name, 'user' => '0', 'value' => $configJson)));
+		}
+		unset($GLOBALS['initialResetRequested']);
+	}
 	// 主题设置备份结束
 }
 
@@ -960,19 +1194,6 @@ class Initial_Widget_Comments_Recent extends Widget_Abstract_Comments
 		}
 		$this->db->fetchAll($select, array($this, 'push'));
 	}
-}
-
-function FindContent($cid) {
-	$db = Typecho_Db::get();
-	$row = $db->fetchRow($db->select()->from('table.contents')
-	->where('cid = ?', $cid)
-	->limit(1));
-	if ($row) {
-		$widget = Typecho_Widget::widget('Widget_Abstract_Contents');
-		$widget->push($row);
-		return $row;
-	}
-	return NULL;
 }
 
 function FindContents($val = NULL, $order = 'order', $sort = 'a', $publish = NULL) {

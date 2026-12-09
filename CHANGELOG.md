@@ -1,5 +1,35 @@
 # Initial-M主题更新日志
 
+## v3.6.0 (2026-12-09)
+
+#### 1. 后台设置页目录导航
+- **admin-settings.css / admin-settings.js**: 新增设置页左侧目录，按字段 name 归为 10 个分组，支持点击定位、滚动高亮、开关依赖置灰与窄屏抽屉
+- **functions.php**: 仅在外观设置页输出目录样式与脚本；设置项按分组重排、命名统一，Google reCAPTCHA 链接替换移入广告设置
+
+#### 2. 检查更新
+- **functions.php**: 新增 `initialFetchLatestRelease()`，读取 GitHub Releases 最新版本，接口不可用时经 jsDelivr 读取版本常量兜底
+- **functions.php**: 新增 `initialUpdateCache()`，结果缓存到选项表，避免频繁请求；后台展示当前版本、最新版本与更新说明
+
+#### 3. 自定义导航按钮
+- **functions.php**: 新增 `NavCustom` 与 `NavCustomPosition` 设置项
+- **header.php**: 新增 `initialCustomNavItems()` 输出，支持 `名称|链接|blank` 格式，可选“首页之后”或“导航末尾”
+
+#### 4. LOGO 显示高度
+- **functions.php**: 新增 `logoSize` 设置项（8～50px），用于 LOGO 图片偏小时放大显示
+- **header.php**: 按设置输出内联高度，宽度等比缩放，覆盖默认 `max-height:30px`
+
+#### 5. 问题修复
+- **functions.php**: 恢复默认设置改为直接把表单默认值写入配置，修复恢复后前台异常、必须再点保存才生效的问题
+- **header.php**: 修复“固定侧边栏”开启后不生效
+- **footer.php**: 修复 LazyLoad 关闭时输出孤立 `</script>`
+- **page-archives.php**: 修复无文章时输出残缺 `</ul>`
+
+#### 6. 资源与代码整理
+- 静态资源统一迁入 `assets/css`、`assets/js`、`assets/img`，页面与 `functions.php` 引用同步更新
+- 删除无用函数与冗余样式，清理注释与失效代码
+
+> **完整对比**: [v3.5.0...v3.6.0](https://github.com/YuYisir/Initial-M/compare/v3.5.0...v3.6.0)
+
 ## v3.5.0 (2026-08-30)
 
 #### 1. 回复可见内容访问控制修复（[PR #13](https://github.com/YuYisir/Initial-M/pull/13) by @NHPT）

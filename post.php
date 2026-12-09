@@ -4,7 +4,7 @@ if (!isset($cover)) {
     $cover = '';
     if ($this->is('post') || $this->is('page')) {
         if (!empty($this->fields->thumb)) {$cover = $this->fields->thumb;
-        } elseif ($this->options->autoFetchCover && preg_match('/<img.*?src="(.*?)"/', InitialHiddenContent::strip($this->content), $matches)) {$cover = $matches[1];} else {$cover = $this->options->defaultCover ? $this->options->defaultCover : $this->options->themeUrl . '/img/default-cover.webp';}
+        } elseif ($this->options->autoFetchCover && preg_match('/<img.*?src="(.*?)"/', InitialHiddenContent::strip($this->content), $matches)) {$cover = $matches[1];} else {$cover = $this->options->defaultCover ? $this->options->defaultCover : $this->options->themeUrl . '/assets/img/default-cover.webp';}
     }
 }
 $this->need('header.php');
@@ -53,7 +53,6 @@ if (isset($this->categories) && count($this->categories) > 0) {
 <li><?php Postviews($this); ?></li>
 <li>最后更新：<span itemprop="dateModified" content="<?php echo date('c', $this->modified); ?>"><?php echo date('Y-m-d', $this->modified); ?></span></li>
 </ul>
-<!-- 回复可见开始 此处注释的为原版内容：?php $this->content(); ?>-->
 <div class="post-content" itemprop="articleBody">
 <?php
 	$content = $this->content;
@@ -71,7 +70,6 @@ $content = preg_replace('/<\/table>/', '</table></div>', $content);
 echo $content;
 ?>
 </div>
-<!-- 回复可见结束（审核通过） -->
 <!-- 文章底部广告开始 -->
 <?php if (isset($this->options->GoogleAdClient) && $this->options->GoogleAdClient && isset($this->options->GoogleAdSlotPost) && $this->options->GoogleAdSlotPost): ?>
 <div id="gg-post-foot"<?php if (isset($this->options->GoogleAdPostStyle) && $this->options->GoogleAdPostStyle): ?> style="<?php $this->options->GoogleAdPostStyle(); ?>"<?php endif; ?>>

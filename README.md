@@ -4,7 +4,7 @@
   <img src="screenshot.png" width="50%" height="auto" alt="主题封面">
 </div>
 
-![Version](https://img.shields.io/badge/version-3.5.0-blue)
+![Version](https://img.shields.io/badge/version-3.6.0-blue)
 ![Typecho](https://img.shields.io/badge/Typecho-1.3-green)
 ![PHP](https://img.shields.io/badge/PHP-8.1+-red)
 ![License](https://img.shields.io/badge/license-MIT-brightgreen)
@@ -82,13 +82,18 @@
 
 ## 📈 当前版本更新日志
 
-**当前版本：v3.5.0 (2026-08-30)**
+**当前版本：v3.6.0 (2026-12-09)**
 
-- 修复：回复可见内容访问控制（[PR #13](https://github.com/YuYisir/Initial-M/pull/13)）
-- 新增：导航栏多级分类菜单，样式沿用原版风格（[PR #5](https://github.com/YuYisir/Initial-M/pull/5)）
-- 新增：全局明暗主题切换，亮/暗/自动三档（[PR #7](https://github.com/YuYisir/Initial-M/pull/7)）
-- 新增：推荐文章展示，优先同标签/分类补齐最新文章（[PR #9](https://github.com/YuYisir/Initial-M/pull/9)）
-- 调整：分类菜单与主题切换样式适配，PR 新增静态资源压缩
+- 新增：后台设置页左侧目录导航，支持分组、依赖联动、滚动高亮与窄屏抽屉
+- 新增：主题检查更新，读取 GitHub Releases，jsDelivr 兜底并缓存结果
+- 新增：自定义导航按钮，支持名称、链接、新窗口及插入位置
+- 新增：LOGO 显示高度设置，解决 LOGO 图片偏小无法放大的问题
+- 优化：设置项按 10 个分组重排，命名统一，reCAPTCHA 归入广告设置
+- 优化：静态资源统一迁入 `assets/css`、`assets/js`、`assets/img`
+- 修复：恢复默认设置后前台异常，必须再点保存才生效
+- 修复：固定侧边栏开启后不生效
+- 修复：LazyLoad 关闭时输出孤立 `</script>`、归档页无文章时输出残缺 `</ul>`
+- 清理：移除无用函数与冗余代码
 
 
 📄 查看完整详细历史更新请前往 [CHANGELOG.md](CHANGELOG.md)

@@ -29,7 +29,10 @@ while($archives->next()){
 		$output .= '<li>'.date('m/d：',$archives->created).'<a href="'.$archives->permalink .'">'. $archives->title .'</a>'.$badge.'</li>';
 	}
 }
-$output .= '</ul></div>';
+if ($year) {
+	$output .= '</ul>';
+}
+$output .= '</div>';
 echo $output;
 ?>
 </article>

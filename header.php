@@ -99,12 +99,12 @@ if ($this->is('post') || $this->is('page')) {
     } elseif (!$this->hidden && $options->autoFetchCover && preg_match('/<img[^>]+src=["\']([^"\']+)["\']/i', InitialHiddenContent::strip($this->content), $matches)) {
         $cover = $matches[1];
     } else {
-        $cover = $options->defaultCover ?: $options->themeUrl . '/img/default-cover.webp';
+        $cover = $options->defaultCover ?: $options->themeUrl . '/assets/img/default-cover.webp';
     }
 } elseif ($this->is('index')) {
-    $cover = $options->homeCover ?: $options->themeUrl . '/img/home-cover.webp';
+    $cover = $options->homeCover ?: $options->themeUrl . '/assets/img/home-cover.webp';
 } else {
-    $cover = $options->defaultCover ?: $options->themeUrl . '/img/default-cover.webp';
+    $cover = $options->defaultCover ?: $options->themeUrl . '/assets/img/default-cover.webp';
 }
 
 // 第一页使用 Typecho 归档地址，后续分页使用当前路径并移除查询参数。
@@ -117,7 +117,9 @@ if ($this->is('index') && $currentPage === 1) {
 }
 
 $schemaTitle = ($this->is('post') || $this->is('page')) ? $this->title : $options->title;
-$logo = $options->logoUrl ?: $options->themeUrl . '/img/logo.webp';
+$logo = $options->logoUrl ?: $options->themeUrl . '/assets/img/logo.webp';
+$logoHeight = (int) $options->logoSize;
+$logoHeight = $logoHeight > 0 ? min($logoHeight, 50) : 0;
 ?>
 <title><?php echo htmlspecialchars($pageTitle, ENT_QUOTES, 'UTF-8'); ?></title>
 <meta name="author" content="<?php $this->author(); ?>" />
@@ -174,22 +176,31 @@ if ($this->is('post') || $this->is('page')) {
 
 <?php // description 和 social 由主题输出，避免与 Typecho 1.3 核心重复。
 $this->header('description=&social=&generator=&template=&pingback=&xmlrpc=&wlw=&commentReply=&rss1=&rss2=&antiSpam=&atom='); ?>
-<link rel="stylesheet" href="<?php cjUrl('style.min.css') ?>" />
+<link rel="stylesheet" href="<?php cjUrl('assets/css/style.min.css') ?>" />
 <?php if ($this->options->Highlight): ?>
-<link rel="stylesheet" href="<?php cjUrl('code-block-tools.css') ?>" />
+<link rel="stylesheet" href="<?php cjUrl('assets/css/code-block-tools.css') ?>" />
 <script>
 window.codeBlockStyle = <?php echo (int)($this->options->CodeBlockStyle ?? 1); ?>;
 </script>
 <?php endif; ?>
 <?php if (!empty($this->options->Navset) && in_array('ShowCategory', $this->options->Navset)): ?>
-<link rel="stylesheet" href="<?php cjUrl('navigation-category-tree.css') ?>" />
+<link rel="stylesheet" href="<?php cjUrl('assets/css/navigation-category-tree.css') ?>" />
 <?php endif; ?>
-<link rel="stylesheet" href="<?php cjUrl('theme-switch.css') ?>" />
+<link rel="stylesheet" href="<?php cjUrl('assets/css/theme-switch.css') ?>" />
 <?php if ($this->options->RelatedPosts): ?>
-<link rel="stylesheet" href="<?php cjUrl('related-posts.css') ?>" />
+<link rel="stylesheet" href="<?php cjUrl('assets/css/related-posts.css') ?>" />
 <?php endif; ?>
 <?php if ($this->options->CustomCSS): ?>
 <style type="text/css"><?php $this->options->CustomCSS(); ?></style>
+<?php endif; ?>
+<?php if ($this->options->SidebarFixed): ?>
+<style type="text/css">
+/* 固定侧边栏：滚动时吸附在可视区域，避开固定头部 */
+@media (min-width: 769px) {
+  #secondary.sidebar-fixed { position: sticky; top: 15px; }
+  .head-fixed #secondary.sidebar-fixed { top: 86px; }
+}
+</style>
 <?php endif; ?>
 </head>
 <body class="<?php if ($this->options->OneCOL): ?>one-col<?php else: ?>bd<?php endif; if ($this->options->HeadFixed): ?> head-fixed<?php endif; ?>">
@@ -200,7 +211,7 @@ window.codeBlockStyle = <?php echo (int)($this->options->CodeBlockStyle ?? 1); ?
 <div class="container clearfix">
 <div class="site-name">
 <<?php echo $this->is('post') || $this->is('page') ? 'p' : 'h1' ?> class="site-title">
-<a id="logo" href="<?php $this->options->siteUrl(); ?>" rel="home"><?php if ($this->options->logoUrl && ($this->options->titleForm == 'logo' || $this->options->titleForm == 'all')): ?><img src="<?php $this->options->logoUrl() ?>" alt="<?php $this->options->title() ?>" title="<?php $this->options->title() ?>" /><?php endif; ($this->options->titleForm == 'logo' && $this->options->logoUrl) ? '' : ($this->options->customTitle ? $this->options->customTitle() : $this->options->title()) ?>
+<a id="logo" href="<?php $this->options->siteUrl(); ?>" rel="home"><?php if ($this->options->logoUrl && ($this->options->titleForm == 'logo' || $this->options->titleForm == 'all')): ?><img src="<?php $this->options->logoUrl() ?>" alt="<?php $this->options->title() ?>" title="<?php $this->options->title() ?>"<?php if ($logoHeight): ?> style="display:block;height:<?php echo $logoHeight; ?>px;max-height:none;width:auto"<?php endif; ?> /><?php endif; ($this->options->titleForm == 'logo' && $this->options->logoUrl) ? '' : ($this->options->customTitle ? $this->options->customTitle() : $this->options->title()) ?>
 </a>
 </<?php echo $this->is('post') || $this->is('page') ? 'p' : 'h1' ?>>
 </div>
@@ -261,8 +272,10 @@ window.codeBlockStyle = <?php echo (int)($this->options->CodeBlockStyle ?? 1); ?
 <button type="submit"></button>
 </form>
 </div>
+<?php $customNavPosition = $this->options->NavCustomPosition ? $this->options->NavCustomPosition : 'before'; ?>
 <ul class="nav-menu">
 <li><a href="<?php $this->options->siteUrl(); ?>">首页</a></li>
+<?php if ($customNavPosition !== 'after') initialCustomNavItems(); ?>
 <?php if (!empty($this->options->Navset) && in_array('ShowCategory', $this->options->Navset)):
 NavigationCategories($this, in_array('AggCategory', $this->options->Navset));
 endif;
@@ -283,6 +296,7 @@ if (in_array('AggPage', $this->options->Navset)): ?>
 </li>
 <?php endif;
 endif; ?>
+<?php if ($customNavPosition === 'after') initialCustomNavItems(); ?>
 </ul>
 </nav>
 </div>
