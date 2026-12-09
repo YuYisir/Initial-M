@@ -692,6 +692,7 @@ function themeConfig($form) {
 	if ($updateCache && !empty($updateCache['url'])) {
 		echo '&nbsp;&nbsp;<a class="initial-backup-btn" style="text-decoration: none; display: inline-block;" href="' . htmlspecialchars($updateCache['url'], ENT_QUOTES, 'UTF-8') . '" target="_blank" rel="noopener">查看 GitHub Release</a>';
 	}
+	echo '&nbsp;&nbsp;<a class="initial-backup-btn" style="text-decoration: none; display: inline-block;" href="https://www.886a.top/" target="_blank" rel="noopener">访问博客</a>';
 	echo '</form>';
 	echo '</div>';
 
